@@ -1,8 +1,10 @@
+import hashlib
+import hmac
 from datetime import datetime, timedelta
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Response, Cookie, Header
+from fastapi import APIRouter, Depends, HTTPException, status, Request, Response, Cookie, Header
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 from jose import jwt, JWTError
 from passlib.hash import sha256_crypt
@@ -10,6 +12,7 @@ from passlib.hash import sha256_crypt
 from app.db.session import get_db
 from app.core.config import settings
 from app.core.time import normalize_zone
+from app.core import rate_limit
 from app.models.user import User, UserRole, TutorProfile
 from app.schemas.auth import (
     UserCreate, UserLogin, UserRead, Token, TokenPayload, 
@@ -31,6 +34,72 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 def get_password_hash(password: str) -> str:
     return sha256_crypt.hash(password)
+
+
+# Verifying against a real hash even when the email is unknown keeps the
+# response time the same, so login cannot be used to discover accounts.
+_DUMMY_HASH = sha256_crypt.hash("not-a-real-password")
+
+
+def password_fingerprint(hashed_password: str) -> str:
+    """A short keyed digest of the stored hash, carried in every token.
+
+    Changing the password changes the hash, so every token issued before the
+    change stops matching and is refused - a stolen session does not outlive
+    the password it was stolen with. Keyed with SECRET_KEY so the claim says
+    nothing about the hash itself.
+    """
+    return hmac.new(SECRET_KEY.encode(), hashed_password.encode(), hashlib.sha256).hexdigest()[:24]
+
+
+def token_claims(user: User) -> dict:
+    return {
+        "sub": user.id,
+        "email": user.email,
+        "role": user.role.value,
+        "pwd": password_fingerprint(user.hashed_password),
+    }
+
+
+def normalize_email(email: str) -> str:
+    return email.strip().lower()
+
+
+def _token_matches_user(payload: TokenPayload, user: User) -> bool:
+    if not payload.pwd:
+        return False
+    return hmac.compare_digest(payload.pwd, password_fingerprint(user.hashed_password))
+
+
+def set_auth_cookies(response: Response, access_token: str, refresh_token: str) -> None:
+    response.set_cookie(
+        key="access_token",
+        value=f"Bearer {access_token}",
+        httponly=True,
+        secure=COOKIE_SECURE,
+        samesite="lax",
+        max_age=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+    )
+    response.set_cookie(
+        key="refresh_token",
+        value=refresh_token,
+        httponly=True,
+        secure=COOKIE_SECURE,
+        samesite="lax",
+        max_age=REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
+    )
+
+
+def issue_tokens(response: Response, user: User) -> Token:
+    claims = token_claims(user)
+    access_token = create_access_token(claims)
+    refresh_token = create_refresh_token(claims)
+    set_auth_cookies(response, access_token, refresh_token)
+    return Token(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        expires_in=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+    )
 
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
@@ -57,7 +126,7 @@ def decode_token(token: str) -> TokenPayload:
         if "sub" in payload:
             payload["sub"] = int(payload["sub"])
         return TokenPayload(**payload)
-    except JWTError:
+    except (JWTError, ValueError, TypeError):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials",
@@ -95,7 +164,7 @@ async def get_current_user(
         select(User).options(selectinload(User.tutor_profile)).where(User.id == payload.sub)
     )
     user = result.scalar_one_or_none()
-    if not user or not user.is_active:
+    if not user or not user.is_active or not _token_matches_user(payload, user):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or inactive",
@@ -121,8 +190,11 @@ def require_role(*allowed_roles: UserRole):
 
 
 @router.post("/auth/register", response_model=UserRead, status_code=status.HTTP_201_CREATED)
-async def register(user_in: UserCreate, db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(User).where(User.email == user_in.email))
+async def register(user_in: UserCreate, request: Request, db: AsyncSession = Depends(get_db)):
+    rate_limit.register_per_client.check_and_hit(rate_limit.client_key(request))
+    email = normalize_email(user_in.email)
+    # Case-insensitive: "A@x.com" and "a@x.com" are one mailbox, so one account.
+    result = await db.execute(select(User).where(func.lower(User.email) == email))
     if result.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Email already registered")
 
@@ -139,7 +211,7 @@ async def register(user_in: UserCreate, db: AsyncSession = Depends(get_db)):
         raise HTTPException(status_code=400, detail=str(exc))
 
     user = User(
-        email=user_in.email,
+        email=email,
         full_name=user_in.full_name,
         hashed_password=get_password_hash(user_in.password),
         role=UserRole.STUDENT,
@@ -154,15 +226,28 @@ async def register(user_in: UserCreate, db: AsyncSession = Depends(get_db)):
 
 @router.post("/auth/login", response_model=Token)
 async def login(
+    request: Request,
     response: Response,
     credentials: UserLogin,
     db: AsyncSession = Depends(get_db),
 ):
+    email = normalize_email(credentials.email)
+    # Brute-force brake: per account (guessing one password from many IPs) and
+    # per caller (spraying many accounts from one place).
+    retry = rate_limit.login_failures_per_email.blocked(email)
+    if retry:
+        raise rate_limit.too_many(retry)
+    rate_limit.login_attempts_per_client.check_and_hit(rate_limit.client_key(request))
+
     result = await db.execute(
-        select(User).options(selectinload(User.tutor_profile)).where(User.email == credentials.email)
+        select(User).options(selectinload(User.tutor_profile)).where(func.lower(User.email) == email)
     )
     user = result.scalar_one_or_none()
-    if not user or not verify_password(credentials.password, user.hashed_password):
+    password_ok = verify_password(
+        credentials.password, user.hashed_password if user else _DUMMY_HASH
+    )
+    if not user or not password_ok:
+        rate_limit.login_failures_per_email.hit(email)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -170,35 +255,11 @@ async def login(
     if not user.is_active:
         raise HTTPException(status_code=400, detail="Inactive user")
 
+    rate_limit.login_failures_per_email.reset(email)
     user.last_login_at = datetime.utcnow()
     await db.commit()
 
-    access_token = create_access_token({"sub": user.id, "email": user.email, "role": user.role.value})
-    refresh_token = create_refresh_token({"sub": user.id, "email": user.email, "role": user.role.value})
-
-    response.set_cookie(
-        key="access_token",
-        value=f"Bearer {access_token}",
-        httponly=True,
-        secure=COOKIE_SECURE,
-        samesite="lax",
-        max_age=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-    )
-    response.set_cookie(
-        key="refresh_token",
-        value=refresh_token,
-        httponly=True,
-        secure=COOKIE_SECURE,
-        samesite="lax",
-        max_age=REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
-    )
-
-
-    return Token(
-        access_token=access_token,
-        refresh_token=refresh_token,
-        expires_in=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-    )
+    return issue_tokens(response, user)
 
 
 @router.post("/auth/refresh", response_model=Token)
@@ -218,40 +279,17 @@ async def refresh_token(
         select(User).options(selectinload(User.tutor_profile)).where(User.id == payload.sub)
     )
     user = result.scalar_one_or_none()
-    if not user or not user.is_active:
+    if not user or not user.is_active or not _token_matches_user(payload, user):
         raise HTTPException(status_code=401, detail="User not found or inactive")
 
-    new_access = create_access_token({"sub": user.id, "email": user.email, "role": user.role.value})
-    new_refresh = create_refresh_token({"sub": user.id, "email": user.email, "role": user.role.value})
-
-    response.set_cookie(
-        key="access_token",
-        value=f"Bearer {new_access}",
-        httponly=True,
-        secure=COOKIE_SECURE,
-        samesite="lax",
-        max_age=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-    )
-    response.set_cookie(
-        key="refresh_token",
-        value=new_refresh,
-        httponly=True,
-        secure=COOKIE_SECURE,
-        samesite="lax",
-        max_age=REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
-    )
-
-    return Token(
-        access_token=new_access,
-        refresh_token=new_refresh,
-        expires_in=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-    )
+    return issue_tokens(response, user)
 
 
 @router.post("/auth/logout", response_model=Message)
 async def logout(response: Response):
-    response.delete_cookie("access_token", httponly=True, secure=True, samesite="lax")
-    response.delete_cookie("refresh_token", httponly=True, secure=True, samesite="lax")
+    # Same attributes the cookies were set with, or some browsers keep them.
+    response.delete_cookie("access_token", httponly=True, secure=COOKIE_SECURE, samesite="lax")
+    response.delete_cookie("refresh_token", httponly=True, secure=COOKIE_SECURE, samesite="lax")
     return Message(message="Successfully logged out")
 
 
@@ -294,16 +332,26 @@ async def update_me(
 @router.post("/auth/change-password", response_model=Message)
 async def change_password(
     payload: PasswordChangeRequest,
+    response: Response,
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Proof of the current password buys the change; the old one stops
-    being a key the moment the new hash is written."""
+    being a key the moment the new hash is written.
+
+    The new hash changes the token fingerprint, so every other session (and
+    any stolen token) is signed out. This browser gets fresh cookies."""
+    key = f"pwchange:{current_user.id}"
+    retry = rate_limit.login_failures_per_email.blocked(key)
+    if retry:
+        raise rate_limit.too_many(retry)
     if not verify_password(payload.current_password, current_user.hashed_password):
+        rate_limit.login_failures_per_email.hit(key)
         raise HTTPException(status_code=400, detail="Current password is incorrect")
 
     current_user.hashed_password = get_password_hash(payload.new_password)
     await db.commit()
+    issue_tokens(response, current_user)
     return Message(message="Password updated")
 
 

@@ -41,14 +41,50 @@ class Settings(BaseSettings):
     LIVEKIT_API_KEY: Optional[str] = None
     LIVEKIT_API_SECRET: Optional[str] = None
 
+    # Logs every SQL statement *with its bound parameters* (emails, password
+    # hashes, notes). Off unless explicitly asked for, and never in production.
+    SQL_ECHO: bool = False
+
     @property
     def calls_enabled(self) -> bool:
         return bool(self.LIVEKIT_URL and self.LIVEKIT_API_KEY and self.LIVEKIT_API_SECRET)
+
+    @property
+    def is_production(self) -> bool:
+        return self.ENVIRONMENT.lower() == "production"
 
     def model_post_init(self, __context: object) -> None:
         self.DATABASE_URL = normalize_asyncpg_url(self.DATABASE_URL)
         if self.DATABASE_URL_UNPOOLED:
             self.DATABASE_URL_UNPOOLED = normalize_asyncpg_url(self.DATABASE_URL_UNPOOLED)
+        if self.is_production:
+            validate_production_settings(self)
+
+
+# Values that have shipped in this repo or its docs; a deployment using one
+# signs tokens with a key anyone can read.
+KNOWN_WEAK_SECRETS = {
+    "dev-secret-change-in-production",
+    "changeme",
+    "secret",
+    "test",
+}
+MIN_SECRET_KEY_LENGTH = 32
+
+
+def validate_production_settings(s: "Settings") -> None:
+    """Refuse to boot production with settings that make auth forgeable."""
+    if s.SECRET_KEY in KNOWN_WEAK_SECRETS or len(s.SECRET_KEY) < MIN_SECRET_KEY_LENGTH:
+        raise ValueError(
+            f"SECRET_KEY must be a random value of at least {MIN_SECRET_KEY_LENGTH} "
+            "characters in production (e.g. `python -c \"import secrets; print(secrets.token_urlsafe(48))\"`)."
+        )
+    if "*" in s.BACKEND_CORS_ORIGINS:
+        raise ValueError(
+            "BACKEND_CORS_ORIGINS cannot contain '*' in production: credentials are "
+            "allowed, so a wildcard would let any site make signed-in requests."
+        )
+    s.SQL_ECHO = False
 
 
 settings = Settings()

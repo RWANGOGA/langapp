@@ -13,6 +13,7 @@ import { useLanguage } from "@/i18n/LanguageProvider";
 import { cancelTutorSession, completeTutorSession, enableInAppRoom, getTutorDashboard, markSessionNoShow, sendSessionFeedback, setSessionMeetingLink, TutorDashboard } from "@/lib/tutor-data";
 import { getCallsEnabled } from "@/lib/call-data";
 import ui from "@/components/portal/bands.module.css";
+import { safeHref } from "@/lib/utils";
 
 // BCP-47 tags for Intl date formatting, keyed by the app's own locale codes.
 const LOCALE_TAG: Record<string, string> = { en: "en-US", zh: "zh-CN", ja: "ja-JP", es: "es-ES", fr: "fr-FR", ar: "ar" };
@@ -155,7 +156,7 @@ export default function TutorPage() {
                     </div>
                   ) : next.meetingUrl ? (
                     <div className={ui.joinRow}>
-                      <a className={ui.btnCoral} href={next.meetingUrl} target="_blank" rel="noopener noreferrer">{t("tutor.dash.startClass")}</a>
+                      <a className={ui.btnCoral} href={safeHref(next.meetingUrl)} target="_blank" rel="noopener noreferrer">{t("tutor.dash.startClass")}</a>
                       {callsEnabled && (
                         // A link is already saved, but the tutor can still switch
                         // this session to an in-app room; enabling refreshes the
@@ -244,7 +245,7 @@ export default function TutorPage() {
                         {s.inAppCall ? (
                           <small><Link className={ui.textLink} href={`/class/${s.classId}/call`}>{t("call.join")}</Link></small>
                         ) : s.meetingUrl ? (
-                          <small><a className={ui.textLink} href={s.meetingUrl} target="_blank" rel="noopener noreferrer">{s.provider ?? t("tutor.dash.meetingLink")}</a></small>
+                          <small><a className={ui.textLink} href={safeHref(s.meetingUrl)} target="_blank" rel="noopener noreferrer">{s.provider ?? t("tutor.dash.meetingLink")}</a></small>
                         ) : null}
                       </span>
                       <span className={ui.actions}>

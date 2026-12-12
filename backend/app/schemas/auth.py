@@ -18,13 +18,14 @@ class UserCreate(UserBase):
     # Analytics only - records that the applicant arrived via "Become a Tutor".
     # Never influences the stored role.
     intent: Optional[str] = Field(None, max_length=32)
-    native_language: Optional[str] = None
-    timezone: Optional[str] = None
+    native_language: Optional[str] = Field(None, max_length=50)
+    timezone: Optional[str] = Field(None, max_length=50)
 
 
 class UserLogin(BaseModel):
     email: EmailStr
-    password: str
+    # Bounded so a multi-megabyte "password" cannot be fed to the hasher.
+    password: str = Field(..., min_length=1, max_length=128)
 
 
 class UserUpdate(BaseModel):
@@ -36,7 +37,7 @@ class UserUpdate(BaseModel):
 
 
 class PasswordChangeRequest(BaseModel):
-    current_password: str
+    current_password: str = Field(..., min_length=1, max_length=128)
     new_password: str = Field(..., min_length=8, max_length=128)
 
 
@@ -69,6 +70,8 @@ class TokenPayload(BaseModel):
     exp: int
     iat: int
     type: str
+    # Fingerprint of the password hash the token was issued against.
+    pwd: Optional[str] = None
 
 
 class RefreshTokenRequest(BaseModel):

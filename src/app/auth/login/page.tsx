@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useAuth, RATE_LIMITED, UNREACHABLE } from "@/lib/auth";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import styles from "./page.module.css";
+import { safeRedirectPath } from "@/lib/utils";
 
 function LoginForm() {
   const router = useRouter();
@@ -17,7 +18,7 @@ function LoginForm() {
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const callbackUrl = searchParams.get("callbackUrl") || "/dashboard";
+  const callbackUrl = safeRedirectPath(searchParams.get("callbackUrl"), "/dashboard");
   const sessionExpired = searchParams.get("reason") === "session";
 
   // Redirect based on role after login

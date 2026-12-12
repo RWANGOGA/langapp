@@ -5,6 +5,7 @@ import { ArrowLeft, BadgeCheck, PlayCircle } from "lucide-react";
 import type { DirectoryTutor } from "@/lib/tutors-data";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import styles from "@/app/tutors/page.module.css";
+import { safeHref } from "@/lib/utils";
 
 /**
  * The profile page's own words are translated. Everything about the tutor - the
@@ -88,8 +89,8 @@ export default function TutorProfileContent({ tutor }: { tutor: DirectoryTutor }
             </li>
           ))}
         </ul>
-        {tutor.introVideoUrl && (
-          <a className={styles.videoLink} href={tutor.introVideoUrl} target="_blank" rel="noreferrer">
+        {safeHref(tutor.introVideoUrl) && (
+          <a className={styles.videoLink} href={safeHref(tutor.introVideoUrl)} target="_blank" rel="noopener noreferrer">
             <PlayCircle size={16} aria-hidden /> {t("tutors.profile.video")}
           </a>
         )}

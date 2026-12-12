@@ -9,7 +9,7 @@ import {
   type ApplicationDetail,
   type ApplicationStatus,
 } from "@/lib/admin-data";
-import { relativeTime } from "@/lib/utils";
+import { relativeTime, safeHref } from "@/lib/utils";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import ui from "@/components/portal/bands.module.css";
 import styles from "./applications.module.css";
@@ -36,8 +36,10 @@ function statusTone(status: ApplicationStatus) {
 
 // A reviewer decides on evidence, so the panel names each piece and shows it
 // is truly on file rather than a placeholder. Absent evidence reads as absent.
-function EvidenceLink({ label, url }: { label: string; url: string | null }) {
+function EvidenceLink({ label, url: raw }: { label: string; url: string | null }) {
   const { t } = useLanguage();
+  // Applicants type these; only http(s) is ever rendered as a link.
+  const url = safeHref(raw);
   return (
     <div className={styles.evidenceRow}>
       <span className={styles.evidenceLabel}>{label}</span>

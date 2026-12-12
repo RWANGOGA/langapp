@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import time
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -121,19 +122,56 @@ async def get_order(
     return order
 
 
+def verify_webhook_signature(
+    body: bytes,
+    signature: str | None,
+    timestamp: str | None,
+    *,
+    secret: str | None,
+    tolerance_seconds: int,
+    now: float | None = None,
+) -> bool:
+    """Check `X-Payment-Signature` = hex HMAC-SHA256(secret, f"{timestamp}." + body).
+
+    Signing the timestamp with the body is what stops replay: a captured,
+    correctly-signed request stops being accepted once it is older than the
+    tolerance window, and the timestamp cannot be edited without breaking the
+    signature.
+    """
+    if not secret or not signature or not timestamp:
+        return False
+    try:
+        ts = int(timestamp)
+    except ValueError:
+        return False
+    current = time.time() if now is None else now
+    if abs(current - ts) > tolerance_seconds:
+        return False
+    expected = hmac.new(secret.encode(), f"{ts}.".encode() + body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(signature, expected)
+
+
 @router.post("/payments/webhook", response_model=OrderRead)
 async def payment_webhook(
     event: PaymentWebhook,
     request: Request,
     webhook_signature: str | None = Header(None, alias="X-Payment-Signature"),
+    webhook_timestamp: str | None = Header(None, alias="X-Payment-Timestamp"),
     db: AsyncSession = Depends(get_db),
 ):
     body = await request.body()
-    expected = hmac.new((settings.PAYMENT_WEBHOOK_SECRET or "").encode(), body, hashlib.sha256).hexdigest()
-    if not settings.PAYMENT_WEBHOOK_SECRET or not webhook_signature or not hmac.compare_digest(webhook_signature, expected):
+    if not verify_webhook_signature(
+        body,
+        webhook_signature,
+        webhook_timestamp,
+        secret=settings.PAYMENT_WEBHOOK_SECRET,
+        tolerance_seconds=settings.PAYMENT_WEBHOOK_TOLERANCE_SECONDS,
+    ):
         raise HTTPException(status_code=401, detail="Invalid payment webhook")
 
-    order = await db.scalar(select(Order).where(Order.id == event.order_id))
+    # Locked so a provider callback and an admin's manual confirmation of the
+    # same order cannot both fulfil it.
+    order = await db.scalar(select(Order).where(Order.id == event.order_id).with_for_update())
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
     if order.status in {OrderStatus.COMPLETED, OrderStatus.MATCHING_PENDING}:
