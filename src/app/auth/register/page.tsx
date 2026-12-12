@@ -7,6 +7,7 @@ import { useAuth, RATE_LIMITED, UNREACHABLE } from "@/lib/auth";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import { useBrowserZone, zoneGroups, zoneOffsetLabel } from "@/lib/timezones";
 import styles from "./page.module.css";
+import { safeRedirectPath } from "@/lib/utils";
 
 interface FormData {
   email: string;
@@ -62,8 +63,10 @@ function RegisterForm() {
   // Arriving from "Become a Tutor" (Step 0). The account is still a student
   // account - tutor status is granted only after an approved application.
   const tutorIntent = searchParams.get("intent") === "tutor";
-  const callbackUrl =
-    searchParams.get("callbackUrl") || (tutorIntent ? "/tutor/apply" : "/dashboard");
+  const callbackUrl = safeRedirectPath(
+    searchParams.get("callbackUrl"),
+    tutorIntent ? "/tutor/apply" : "/dashboard",
+  );
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target;

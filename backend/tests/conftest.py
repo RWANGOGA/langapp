@@ -44,3 +44,12 @@ async def client(test_session: AsyncSession) -> AsyncGenerator[AsyncClient, None
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac
     app.dependency_overrides.clear()
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limits():
+    """Rate-limit budgets are process-wide; each test starts with a full one."""
+    from app.core import rate_limit
+
+    rate_limit.reset_all()
+    yield
+    rate_limit.reset_all()

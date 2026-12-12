@@ -78,3 +78,38 @@ export function relativeTime(iso: string | null | undefined): string {
   if (days < 30) return `${days} d ago`;
   return new Date(then).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
 }
+/**
+ * Where a `?callbackUrl=` may send someone after sign-in: a path on this site,
+ * nothing else. `https://evil.example`, `//evil.example` and `/\evil.example`
+ * all leave the site (browsers read the last two as protocol-relative), and a
+ * `javascript:` value would run script - each falls back to `fallback`.
+ */
+export function safeRedirectPath(raw: string | null | undefined, fallback: string): string {
+  if (!raw) return fallback;
+  const value = raw.trim();
+  if (!value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) return fallback;
+  // Reject control characters, which some browsers strip before resolving.
+  if (/[\u0000-\u001f\u007f]/.test(value)) return fallback;
+  try {
+    const resolved = new URL(value, "http://same-origin.invalid");
+    if (resolved.origin !== "http://same-origin.invalid") return fallback;
+    return resolved.pathname + resolved.search + resolved.hash;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * A user-supplied link that is about to be rendered as `href`: only http(s)
+ * passes. Anything else - `javascript:`, `data:`, `vbscript:` - would run in
+ * the viewer's session when clicked, so it renders as no link at all.
+ */
+export function safeHref(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  try {
+    const url = new URL(raw.trim());
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}

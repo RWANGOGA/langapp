@@ -43,11 +43,11 @@ class PackageRead(PackageBase):
 
 class OrderCreate(BaseModel):
     package_id: PlanName
-    region: str
+    region: str = Field(..., max_length=10)
     payment_method: PaymentMethod
-    subject: str
-    session_type: str
-    duration_minutes: int = 60
+    subject: str = Field(..., min_length=1, max_length=80)
+    session_type: str = Field(..., min_length=1, max_length=40)
+    duration_minutes: int = Field(60, ge=15, le=240)
 
 
 class CheckoutRegionOption(BaseModel):
@@ -95,9 +95,9 @@ class CheckoutResponse(BaseModel):
 
 class PaymentWebhook(BaseModel):
     order_id: int
-    external_payment_id: str
-    status: str
-    provider_event_id: str
+    external_payment_id: str = Field(..., max_length=100)
+    status: str = Field(..., max_length=32)
+    provider_event_id: str = Field(..., max_length=255)
     signature: str | None = None
 
 

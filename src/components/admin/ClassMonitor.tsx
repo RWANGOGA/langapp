@@ -13,6 +13,7 @@ import {
 import { useLanguage } from "@/i18n/LanguageProvider";
 import ui from "@/components/portal/bands.module.css";
 import styles from "./classes.module.css";
+import { safeHref } from "@/lib/utils";
 
 const FILTERS: { key: ClassStatusValue | "all"; labelKey: string }[] = [
   { key: "all", labelKey: "admin.class.filterAll" },
@@ -157,11 +158,11 @@ export default function ClassMonitor({ students, onReload }: Props) {
                 <span className={ui.what}>
                   {cls.title}
                   <small>{cls.learner_name} · {cls.tutor_name} · {t("admin.class.durationMin", { n: cls.duration_minutes })}</small>
-                  {(cls.zoom_url || cls.meet_url) && (
+                  {safeHref(cls.zoom_url ?? cls.meet_url) && (
                     <small>
                       <a
                         className={ui.textLink}
-                        href={(cls.zoom_url ?? cls.meet_url) as string}
+                        href={safeHref(cls.zoom_url ?? cls.meet_url)}
                         target="_blank"
                         rel="noreferrer"
                       >

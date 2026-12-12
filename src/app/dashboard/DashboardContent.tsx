@@ -11,6 +11,7 @@ import PaymentSummary from "@/components/dashboard/PaymentSummary";
 import TestimonialBox from "@/components/shared/TestimonialBox";
 import { useLanguage } from "@/i18n/LanguageProvider";
 import styles from "@/components/dashboard/dashboard.module.css";
+import { safeHref } from "@/lib/utils";
 
 interface Props extends LearnerDashboard {
   payment: PaymentSummaryData;
@@ -64,8 +65,8 @@ export default function DashboardContent({ learner, tutor, nextClass, progress, 
                     // The tutor opened an in-app room: join inside the product.
                     <Link className={styles.btnCoral} href={`/class/${nextClass.classId}/call`}>{t("call.join")}</Link>
                   )}
-                  {nextClass.zoomUrl && <a className={styles.btnCoral} href={nextClass.zoomUrl} target="_blank" rel="noopener noreferrer">{t("learner.dash.joinZoom")}</a>}
-                  {nextClass.meetUrl && <a className={styles.btnCoral} href={nextClass.meetUrl} target="_blank" rel="noopener noreferrer">{t("learner.dash.joinMeet")}</a>}
+                  {safeHref(nextClass.zoomUrl) && <a className={styles.btnCoral} href={safeHref(nextClass.zoomUrl)} target="_blank" rel="noopener noreferrer">{t("learner.dash.joinZoom")}</a>}
+                  {safeHref(nextClass.meetUrl) && <a className={styles.btnCoral} href={safeHref(nextClass.meetUrl)} target="_blank" rel="noopener noreferrer">{t("learner.dash.joinMeet")}</a>}
                 </div>
                 {nextClass.packageName && (
                   <p className={styles.packageNote}><Package size={14} aria-hidden /> {nextClass.packageName}</p>

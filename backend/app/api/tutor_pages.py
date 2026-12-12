@@ -167,11 +167,11 @@ class TutorProfilePatch(BaseModel):
     tutor PATCH cannot touch them (same whitelist lesson as Step 3).
     """
     headline: Optional[str] = Field(None, max_length=200)
-    bio: Optional[str] = None
+    bio: Optional[str] = Field(None, max_length=4000)
     country: Optional[str] = Field(None, max_length=50)
     timezone: Optional[str] = Field(None, max_length=50)
     native_language: Optional[str] = Field(None, max_length=50, alias="nativeLanguage")
-    availability: Optional[List[AvailabilitySlot]] = None
+    availability: Optional[List[AvailabilitySlot]] = Field(None, max_length=100)
 
     model_config = ConfigDict(populate_by_name=True)
 
